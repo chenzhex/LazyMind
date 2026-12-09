@@ -1,4 +1,4 @@
-"""Internal Core-to-Chat gateway for explicitly audited Workflow tools."""
+"""Authenticated Core gateway for builtin package tools and audited legacy adapters."""
 from fastapi import APIRouter, Depends, HTTPException
 
 from lazymind.chat.api.agent_control_routes import require_env_input_service

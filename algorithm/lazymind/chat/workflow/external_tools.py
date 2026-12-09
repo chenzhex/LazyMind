@@ -1,7 +1,7 @@
-"""Pinned-package selection of audited external Workflow tool adapters.
+"""Pinned tools: Core-attested builtin packages and legacy audited adapters.
 
-Package Python is never executed here. Declaring a tool does not authorize code
-execution: a matching server adapter and an exact supported binding are required.
+Declarations alone never authorize package code execution. The internal Core
+gateway supplies builtin provenance separately from model-authored arguments.
 """
 from __future__ import annotations
 
@@ -80,6 +80,7 @@ class ExternalToolRequest(BaseModel):
     tree_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
     step_id: str = Field(min_length=1)
     package: dict[str, Any]
+    execution_context: dict[str, Any] | None = None
 
 
 class ExternalToolCallRequest(ExternalToolRequest):
@@ -151,6 +152,11 @@ def _selected(request: ExternalToolRequest, *, listing: bool = False, files=None
                 raise ExternalToolError('INVALID_PACKAGE', 'Duplicate package tool declaration.')
             owners[name] = declaration.get('path')
     selected = {}
+    builtin = request.execution_context is not None
+    if builtin:
+        from .package_tool_bridge import validate_context
+        validate_context(request)
+    native_names = []
     for tool in tools:
         if not isinstance(tool, dict) or tool.get('source') != 'package':
             # Global capabilities have a separate authenticated service adapter.
@@ -158,6 +164,14 @@ def _selected(request: ExternalToolRequest, *, listing: bool = False, files=None
         name = tool.get('name')
         if not isinstance(name, str):
             raise ExternalToolError('INVALID_PACKAGE', 'Invalid external tool name.')
+        # Builtin tools load the native callable even if a legacy adapter uses
+        # the same name. Paper candidate receipts retain their signed protocol.
+        if builtin and name not in paper_adapter.TOOL_NAMES:
+            if name not in owners or owners[name] not in files:
+                raise ExternalToolError('TOOL_NOT_ALLOWED', 'The package tool has no declared implementation.')
+            if listing or name == getattr(request, 'tool_name', None):
+                native_names.append(name)
+            continue
         entry = _REGISTRY.get(name)
         is_paper = name in paper_adapter.TOOL_NAMES
         if is_paper:
@@ -181,6 +195,15 @@ def _selected(request: ExternalToolRequest, *, listing: bool = False, files=None
         if is_paper and not listing and name != getattr(request, 'tool_name', None):
             continue
         selected[name] = paper_adapter.load(name) if is_paper else function
+    if native_names:
+        from lazymind.workflow_toolkit import load_workflow_package_tools
+        loaded = load_workflow_package_tools(
+            {'files': files, 'tree_hash': request.tree_hash}, native_names,
+            request.workflow_id, request.revision_id,
+        )
+        if set(loaded) != set(native_names):
+            raise ExternalToolError('TOOL_ADAPTER_UNAVAILABLE', 'A declared package callable could not be loaded.')
+        selected.update(loaded)
     return selected
 
 
@@ -218,6 +241,9 @@ def call_external_tool(request: ExternalToolCallRequest) -> dict[str, Any]:
                                 + detail + '. Correct these fields and call again.', public=True) from exc
     if request.tool_name in paper_adapter.TOOL_NAMES:
         return paper_adapter.call(request, function, arguments)
+    if request.execution_context is not None:
+        from .package_tool_bridge import call_package_tool
+        return call_package_tool(request, function, arguments, files)
     if request.tool_name in image_adapter.TOOL_STEPS:
         return image_adapter.call(request, function, arguments)
     with external_package_scope(files):

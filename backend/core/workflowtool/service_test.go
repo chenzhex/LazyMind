@@ -35,7 +35,7 @@ func workflowToolFixture(t *testing.T, transport transportFunc) (*Service, CallI
 	t.Helper()
 	db := orm.OpenTestDB(t).DB
 	if err := db.AutoMigrate(&orm.WorkflowSession{}, &orm.WorkflowSessionStep{}, &orm.WorkflowOutbox{},
-		&orm.WorkflowRevision{}, &orm.WorkflowRevisionEntry{}, &orm.WorkflowBlob{}, &orm.WorkflowCommand{},
+		&orm.WorkflowResource{}, &orm.WorkflowRevision{}, &orm.WorkflowRevisionEntry{}, &orm.WorkflowBlob{}, &orm.WorkflowCommand{},
 		&orm.WorkflowAttemptInputBinding{}, &orm.WorkflowRouteDecision{}, &orm.WorkflowInputBinding{}, &orm.WorkflowSlotRevision{}); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,7 @@ func workflowToolFixture(t *testing.T, transport transportFunc) (*Service, CallI
 		},
 	}}}
 	for _, row := range []any{
+		&orm.WorkflowResource{ID: "resource", WorkflowRef: "user:owner:test", OwnerScope: "owner", OwnerUserID: "owner", RelativeRoot: "test"},
 		&orm.WorkflowRevision{ID: "pinned-revision", WorkflowResourceID: "resource", RevisionNo: 1, CompiledGraph: graph.JSON(), TreeHash: strings.Repeat("a", 64), CreatedAt: now},
 		&orm.WorkflowSession{ID: "run", ConversationID: "chat", WorkflowRevisionID: "pinned-revision", ControllerHost: "external-agent", ControlProtocol: controlpolicy.Protocol, CreateUserID: "owner", Status: "active"},
 		&orm.WorkflowSessionStep{ID: "attempt", TaskID: "attempt", SessionID: "run", StepID: "write", ExecutorHost: "external-agent", Status: "running", Validity: "effective", LeaseToken: "lease", LeaseExpiresAt: &expires},

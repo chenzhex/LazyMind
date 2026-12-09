@@ -26,7 +26,11 @@ import (
 
 // DBArtifactSink is the shared executor output writer. Host implementations
 // report values through callbacks and never write Host-private Artifact tables.
-type DBArtifactSink struct{ DB *gorm.DB }
+type DBArtifactSink struct {
+	DB *gorm.DB
+	// A surrounding transaction owns cleanup if its later operations roll back.
+	OnMaterialized func(string)
+}
 
 func artifactRevisionExists(tx *gorm.DB, attemptID, slot string, seq int) (bool, error) {
 	var existing orm.WorkflowSlotRevision
@@ -366,6 +370,9 @@ func (sink DBArtifactSink) Save(ctx context.Context, attempt AttemptContext, art
 	})
 	if (err != nil || !persisted) && cleanupDirectory != "" {
 		_ = os.RemoveAll(cleanupDirectory)
+	}
+	if err == nil && persisted && cleanupDirectory != "" && sink.OnMaterialized != nil {
+		sink.OnMaterialized(cleanupDirectory)
 	}
 	return err
 }

@@ -71,6 +71,8 @@ type attemptInputReadError struct {
 	Message string
 }
 
+func (e *attemptInputReadError) Error() string { return e.Code + ": " + e.Message }
+
 func remoteReply(w http.ResponseWriter, status int, data any, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -133,10 +135,20 @@ func (h RemoteHandler) Input(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	materialID := mux.Vars(r)["material_id"]
-	rawBinding, ok := ctx.Inputs[materialID]
-	if !ok {
-		remoteReply(w, 404, nil, "ATTEMPT_INPUT_NOT_FOUND", "input is not bound to this Attempt")
+	value, readErr := h.ReadBoundInput(r.Context(), ctx, materialID)
+	if readErr != nil {
+		remoteReply(w, readErr.Status, nil, readErr.Code, readErr.Message)
 		return
+	}
+	remoteReply(w, 200, value, "", "")
+}
+
+// ReadBoundInput is shared by native and external execution. Callers must first
+// authorize the Attempt; only its immutable bindings can select input bytes.
+func (h RemoteHandler) ReadBoundInput(ctx context.Context, contract AttemptContext, materialID string) (map[string]any, *attemptInputReadError) {
+	rawBinding, ok := contract.Inputs[materialID]
+	if !ok {
+		return nil, &attemptInputReadError{Status: 404, Code: "ATTEMPT_INPUT_NOT_FOUND", Message: "input is not bound to this Attempt"}
 	}
 	bindings := make([]map[string]any, 0, 1)
 	isList := false
@@ -155,23 +167,20 @@ func (h RemoteHandler) Input(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(bindings) == 0 {
-		remoteReply(w, 404, nil, "ATTEMPT_INPUT_NOT_FOUND", "input binding has an invalid shape")
-		return
+		return nil, &attemptInputReadError{Status: 404, Code: "ATTEMPT_INPUT_NOT_FOUND", Message: "input binding has an invalid shape"}
 	}
 	items := make([]map[string]any, 0, len(bindings))
 	for _, binding := range bindings {
-		item, readErr := h.readAttemptInput(r.Context(), materialID, binding)
+		item, readErr := h.readAttemptInput(ctx, materialID, binding)
 		if readErr != nil {
-			remoteReply(w, readErr.Status, nil, readErr.Code, readErr.Message)
-			return
+			return nil, readErr
 		}
 		items = append(items, item)
 	}
 	if !isList && len(items) == 1 {
-		remoteReply(w, 200, items[0], "", "")
-		return
+		return items[0], nil
 	}
-	remoteReply(w, 200, map[string]any{"material_id": materialID, "items": items}, "", "")
+	return map[string]any{"material_id": materialID, "items": items}, nil
 }
 
 func (h RemoteHandler) readAttemptInput(

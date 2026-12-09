@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import shutil
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -12,6 +14,7 @@ from lazyllm.tools.agent import ToolExecutionError
 
 # Key under which the SubAgent execution context is stored in lazyllm.globals.
 _CTX_KEY = 'subagent_ctx'
+_scoped_context = ContextVar('workflow_tool_execution_context', default=None)
 
 # Artifacts larger than this byte threshold are offloaded to the workspace filesystem.
 # value persisted to DB / emitted over SSE becomes a {"type": "file", "path": "..."} reference.
@@ -270,10 +273,23 @@ def set_context(ctx: SubAgentContext) -> None:
 
 
 def get_context() -> Optional[SubAgentContext]:
+    scoped = _scoped_context.get()
+    if scoped is not None:
+        return scoped
     try:
         return lazyllm.globals[_CTX_KEY]
     except Exception:
         return None
+
+
+@contextmanager
+def execution_context(ctx: SubAgentContext):
+    """Bind one server-owned tool invocation without mutating another Agent's session."""
+    token = _scoped_context.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _scoped_context.reset(token)
 
 
 def require_context() -> SubAgentContext:
